@@ -21,7 +21,7 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 
 ### Key Plugin Classes
 
-- `io.kestra.plugin.dataform.cli.DataformCLI`
+- `io.kestra.plugin.dataform.cli.DataformCLI` (extends `AbstractExecScript` for `beforeCommands`, namespace and input/output files and `durable` on Kestra 2.1+, `failFast` defaults to `false` to keep the earlier behaviour)
 
 ### Project Structure
 
