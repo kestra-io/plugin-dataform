@@ -1,20 +1,17 @@
 package io.kestra.plugin.dataform.cli;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.models.tasks.*;
+import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.runners.TaskRunner;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.scripts.exec.AbstractExecScript;
 import io.kestra.plugin.scripts.exec.scripts.models.DockerOptions;
 import io.kestra.plugin.scripts.exec.scripts.models.ScriptOutput;
-import io.kestra.plugin.scripts.exec.scripts.runners.CommandsWrapper;
 import io.kestra.plugin.scripts.runner.docker.Docker;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -24,13 +21,15 @@ import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 @SuperBuilder
-@ToString
+// callSuper = false keeps the inherited env out of toString, it can hold credentials
+@ToString(callSuper = false)
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
 @Schema(
     title = "Run Dataform CLI commands in Kestra",
-    description = "Executes Dataform CLI commands through the configured task runner. Defaults to a container run with image `dataformco/dataform:latest`; override with taskRunner or containerImage. Supports setup commands, custom env, and namespace/input/output files."
+    description = """
+        Executes Dataform CLI commands through the configured task runner. Defaults to a container run with image `dataformco/dataform:latest`; override with taskRunner or containerImage. Supports setup commands, custom env, namespace/input/output files, and `durable` checkpoints on Kestra 2.1+."""
 )
 @Plugin(
     examples = {
@@ -70,15 +69,8 @@ import lombok.experimental.SuperBuilder;
         )
     }
 )
-public class DataformCLI extends Task implements RunnableTask<ScriptOutput>, NamespaceFilesInterface, InputFilesInterface, OutputFilesInterface {
+public class DataformCLI extends AbstractExecScript implements RunnableTask<ScriptOutput> {
     private static final String DEFAULT_IMAGE = "dataformco/dataform:latest";
-
-    @Schema(
-        title = "Run setup commands first",
-        description = "Optional commands executed before the main commands in the same working directory and environment."
-    )
-    @PluginProperty(group = "execution")
-    protected Property<List<String>> beforeCommands;
 
     @Schema(
         title = "Run Dataform CLI commands",
@@ -87,16 +79,6 @@ public class DataformCLI extends Task implements RunnableTask<ScriptOutput>, Nam
     @NotNull
     @PluginProperty(group = "main")
     protected Property<List<String>> commands;
-
-    @Schema(
-        title = "Additional environment variables",
-        description = "Key-value map merged into the process environment; supports templated values; defaults to an empty map."
-    )
-    @PluginProperty(group = "execution", 
-        additionalProperties = String.class,
-        dynamic = true
-    )
-    protected Map<String, String> env;
 
     @Schema(
         title = "Deprecated Docker runner settings",
@@ -123,38 +105,27 @@ public class DataformCLI extends Task implements RunnableTask<ScriptOutput>, Nam
     @PluginProperty(group = "execution")
     private Property<String> containerImage = Property.ofValue(DEFAULT_IMAGE);
 
-    @PluginProperty(group = "source")
-    private NamespaceFiles namespaceFiles;
-
-    @PluginProperty(group = "source")
-    private Object inputFiles;
-
-    @PluginProperty(group = "destination")
-    private Property<List<String>> outputFiles;
+    @Schema(
+        title = "Stop at the first failing command",
+        description = """
+            Runs `beforeCommands` and `commands` with `set -e` when true. Defaults to `false`, so a failing line before the last one does not fail the task, as in earlier versions."""
+    )
+    @Builder.Default
+    @PluginProperty(group = "reliability")
+    private Property<Boolean> failFast = Property.ofValue(false);
 
     @Override
     public ScriptOutput run(RunContext runContext) throws Exception {
-        var renderedOutputFiles = runContext.render(this.outputFiles).asList(String.class);
-        return new CommandsWrapper(runContext)
-            .withWarningOnStdErr(true)
-            .withDockerOptions(injectDefaults(getDocker()))
-            .withTaskRunner(this.taskRunner)
-            .withContainerImage(runContext.render(this.containerImage).as(String.class).orElse(null))
-            .withEnv(Optional.ofNullable(env).orElse(new HashMap<>()))
-            .withNamespaceFiles(namespaceFiles)
-            .withInputFiles(inputFiles)
-            .withOutputFiles(renderedOutputFiles.isEmpty() ? null : renderedOutputFiles)
-            .withInterpreter(Property.ofValue(List.of("/bin/sh", "-c")))
-            .withBeforeCommands(this.beforeCommands)
+        return this.commands(runContext)
+            .withInterpreter(this.getInterpreter())
+            .withBeforeCommands(this.getBeforeCommands())
+            .withBeforeCommandsWithOptions(true)
             .withCommands(this.commands)
             .run();
     }
 
-    private DockerOptions injectDefaults(DockerOptions original) {
-        if (original == null) {
-            return null;
-        }
-
+    @Override
+    protected DockerOptions injectDefaults(RunContext runContext, DockerOptions original) {
         var builder = original.toBuilder();
         if (original.getImage() == null) {
             builder.image(DEFAULT_IMAGE);
@@ -165,5 +136,4 @@ public class DataformCLI extends Task implements RunnableTask<ScriptOutput>, Nam
 
         return builder.build();
     }
-
 }
