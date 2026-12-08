@@ -74,7 +74,8 @@ public class DataformCLI extends AbstractExecScript implements RunnableTask<Scri
 
     @Schema(
         title = "Run Dataform CLI commands",
-        description = "Required commands executed sequentially with `/bin/sh -c`; include your Dataform CLI actions here."
+        description = """
+            Required Dataform CLI commands, run after `beforeCommands` as one script with `interpreter` (default `/bin/sh -c`)."""
     )
     @NotNull
     @PluginProperty(group = "main")
